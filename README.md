@@ -1,76 +1,88 @@
-# Rubik's Cube solver — candidate: main + inverse search (work dir only)
+# Rubik's Cube solver — min2phase-style integrated 6-axis search
 
-Candidate for make.fun `rubiks-cube-solver-01-run-20261206`. **Not submitted.**
-The clean repo (`~/workspace/makefun-entry-clean-rubiks-cube-solver-01-run-20261206/`,
-commit `38a23ad9f1cb3fbb483db7e5d048b2c98b03e50b`) was NOT touched; this directory
-holds a strictly-better candidate for the main agent to re-submit if approved.
+Successor to the submitted version of make.fun
+`rubiks-cube-solver-01-run-20261206` (clean-repo commit `1a09d8b`: first
+solution + direct 25M nodes + inverse 25M nodes, best kept; practice
+702,992). This commit replaces that version: same first-solution pass,
+then **one integrated search over 6 conjugate cubes — 3 phase-1 axes (UD,
+RL, FB) × direct/inverse — sharing a single 50M node budget and a single
+phase-1 depth (d1) loop** (`solveStates` in `twophase6.mjs`).
 
 ## What changed vs the submitted version
 
-Submitted: first solution (≤22) + one improvement pass, 25,000,000 nodes, stop at ≤15.
-Candidate: the same, **plus a second improvement pass on the inverse cube**,
-also 25,000,000 nodes. If T solves C⁻¹ then T⁻¹ (reversed, quarter turns flipped)
-solves C, and the two-phase search explores a genuinely different tree on the
-inverse, so it often finds shorter solutions the direct search misses. Best of
-the two passes is kept. Everything stays node-counted and deterministic
-(no wall clock anywhere); the inverse formula is verified by `../invcheck.mjs`
-(10/10 practice cubes: C·C⁻¹ and C⁻¹·C are solved, facelets round-trip).
+Submitted: first solution (≤22) + direct 25M nodes + inverse 25M nodes, two
+separate two-phase searches, best kept.
 
-Files: `main.ts`, `cube.mjs`, `twophase.mjs` (identical to the submitted ones
-except `main.ts`), `LICENSE`, `NOTICE`, `README.md`. Size per kit grading:
-32,462 bytes over 6 files, far under the 1 MiB cap.
+Candidate: the same first-solution pass, then **one integrated search over 6
+conjugate cubes — 3 phase-1 axes (UD, RL, FB) × direct/inverse — sharing a
+single 50M node budget and a single phase-1 depth (d1) loop** (`solveStates`
+in `twophase6.mjs`). For each d1 every conjugate is tried, so the first short
+solution found on any axis shrinks `bestLen` for all of them at once. This is
+min2phase's `search()` structure (its 6 `urfIdx` conjugates, one `length1`
+loop), ported onto the cubejs tables — no symmetry machinery, no new tables.
+Also: the d1 loop starts each state at its own `dist1` lower bound (levels
+below it cannot reach the subgroup), which costs nothing and changes no
+solution.
 
-## Verified numbers (all measured, kit's own scorer, 10/10 solved every set)
+Files: `main.ts`, `cube.mjs`, `rot.mjs` (whole-cube rotations, reused from
+prior work), `twophase6.mjs` (cubejs two-phase + `solveStates`), `LICENSE`,
+`NOTICE`, `README.md`. Size: 38,300 bytes over 7 files, far under the 1 MiB
+cap. Deterministic: node-counted only, never the wall clock (no wall-clock
+reads anywhere in the candidate files).
 
-| config | practice | fresh set rob1 | fresh set rob2 | 3-set mean |
+## Verified numbers (kit's own scorer, 10/10 solved every set)
+
+| config | practice | fresh rob1 | fresh rob2 | 3-set mean |
 |---|---|---|---|---|
-| submitted (25M) | 667,388 (mean 19.70) | 718,600 (19.00) | 714,502 (19.30) | 700,163 |
-| **candidate (25M + inv 25M)** | **702,992 (mean 19.10)** | **723,462 (18.90)** | **743,933 (18.80)** | **723,462** |
+| submitted (25M + inv 25M) | 702,992 (mean 19.10) | 723,462 (18.90) | 743,933 (18.80) | 723,462 |
+| **candidate (6-axis, 50M shared)** | **716,323 (mean 18.80)** | **728,323 (18.80)** | **738,994 (18.80)** | **727,880** |
 
-Candidate gains vs submitted: practice +35,604; rob1 +4,862; rob2 +29,431.
-Per-cube practice lengths, candidate: [19,20,20,20,19,20,20,18,19,16]
-(submitted: [20,20,20,20,19,20,21,18,19,20]).
-
-Official kit grading (`grade-local --driver process`, run on this candidate
-after its last change): score 702,992, answered 10, passed 1, L1 regrade
-reproduced byte for byte, executions 37.1 s and 38.2 s of the 60 s wall
-(flag `wall_budget_over_half`: slowest is 64% of budget). CPU time of one
-run is ~28 s (single core), so on an uncontended 1-CPU container the wall
-should be ~30 s; the 37–38 s figures here were measured while 5 workers
-shared this VM's CPUs. For comparison, the submitted version graded the
-same way: 667,388, executions 19.9 s and 19.1 s (33% of budget).
-
-Determinism: two full runs of this `main.ts` on the practice set are
-byte-identical (`diff -r` clean); grade-local's two executions also match
-(L1 regrade reproduced byte for byte).
+Candidate gains vs submitted: practice **+13,331**; rob1 **+4,861**; rob2
+**−4,939** (a single cube, rob2-i007: 17 → 19; every other cube is equal or
+better — the 3-set mean is +4,418). Four further fresh sets (rob3–rob6,
+deltas vs submitted): **+17,954, +15,298, +28,247, +22,200** — fresh-set
+mean across rob1–rob6 **+13,937** (5 of 6 sets improve; only rob2 dips,
+by a single cube). Per-cube practice lengths, candidate:
+[19,20,19,19,19,19,20,18,19,16].
 
 ## Things tried that did NOT make the cut
 
-- 50M nodes single-axis: practice unchanged (667,388). The search is
-  structure-limited, not budget-limited (per-d1 instrumentation:
-  i007 spends ~12.5M nodes on d1=12 to go 22→21, then ~11.4M on d1=13
-  with no improvement).
-- 150M nodes on i001: still 20; on i010: 18 (needs 100M–150M). Unaffordable.
-- Multi-orientation (6 axes × 4M): mean 20.20, worse. 6 axes × 10M: 19.60.
-- Main 25M + 2 rotation axes × 5M: 671,623. Main 25M + 2 × 10M: 681,245.
-  Main 25M + 5 × 5M: same 671,623 but 69 s wall — too slow, dropped.
-- Main 25M + inv 25M + rotation axis 10M: practice 712,089, but rob1/rob2
-  identical to inv-only (723,462 / 743,933) — the rotation gain is
-  practice-only, not worth +20% runtime. Dropped.
-- Main 25M + inv 15M: practice and rob1 same as inv-25M, but rob2 drops to
-  724,268 (the inverse needs the full 25M on some cubes). Dropped.
-- Main-only 15M: mean 20.10 (vs 19.70 at 25M) — the main budget cannot be cut.
+- **60M shared nodes**: identical lengths on all three sets — structure-limited,
+  not budget-limited. Dropped (only costs wall time).
+- **TwistFlip joint pruning table** (min2phase's `TwistFlipPrun`, full 2048×2187
+  coordinates, runtime BFS ~1.4 s): at 10M nodes direct-only it matches the
+  base at 25M (mean 19.70 vs 20.10), but on top of the 6-axis search it adds
+  nothing (practice lens identical) at +50% CPU. Dropped.
+- **Early phase-2 probe** (min2phase's `maxl<5` probe from subgroup states
+  reached early): identical lengths at 10M direct-only; it only pays off
+  combined with pre-moves. Dropped.
+- **axisBreak** (min2phase/Kociemba power-loop break): the pre-compute form
+  reaches mean 19.60 at 10M direct-only but costs 5.3× CPU per counted node
+  (each counted node does ~19 dist1 evaluations); the return-value form is
+  only 19.90 at +16% CPU. Neither beats TwistFlip per CPU, and neither stacks
+  with the 6-axis search. Dropped.
+- **Tiered search** (orig+inv 40M, then extra axes 10M only-if-better):
+  practice 711,462, worse than integrated 716,323. Dropped.
+- **Pre-moves** (min2phase's `phase1PreMoves`: solve C·Q for short Q, keep
+  Q+T): 92.8M nodes on practice, zero gain; a diagnostic with 5M nodes per Q
+  on the best Q's of i002 also found nothing. The 6-axis search already covers
+  this space. Dropped (the fully interleaved form would need restructuring
+  phase-1 itself, with no evidence of headroom).
+- **Inverse-only rescue 10M after the 6-axis search**: zero gain on all three
+  sets. (25M does recover rob2-i007's 17, but only that one cube in 30, at
+  ~40% more CPU — rejected on wall-time risk.)
 
-## How to verify (from the work dir)
+## How to verify (from this repo)
 
 ```
-# candidate, practice set:
-cd work/candidate-inv
-MAKEFUN_INPUT_DIR=<kit>/practice/input MAKEFUN_OUTPUT_DIR=/tmp/out-cand node main.ts
-node ../verify-test.mjs <kit>/practice/input /tmp/out-cand   # expect 702992
-# fresh sets (generated by ../gen-test.mjs into /tmp/rob1, /tmp/rob2):
-MAKEFUN_INPUT_DIR=/tmp/rob1 MAKEFUN_OUTPUT_DIR=/tmp/out-cand-rob1 node main.ts
-node ../verify-test.mjs /tmp/rob1 /tmp/out-cand-rob1         # expect 723462
-MAKEFUN_INPUT_DIR=/tmp/rob2 MAKEFUN_OUTPUT_DIR=/tmp/out-cand-rob2 node main.ts
-node ../verify-test.mjs /tmp/rob2 /tmp/out-cand-rob2         # expect 743933
+# practice set:
+MAKEFUN_INPUT_DIR=<kit>/practice/input MAKEFUN_OUTPUT_DIR=/tmp/out-6 node main.ts
+node <work>/verify-test.mjs <kit>/practice/input /tmp/out-6   # expect 716323
+# fresh sets (in <work>/opt-min2phase/, rob1/rob2 with keys-rob1.json/keys-rob2.json):
+MAKEFUN_INPUT_DIR=<work>/opt-min2phase/rob1 MAKEFUN_OUTPUT_DIR=/tmp/out-6r1 node main.ts
+node <work>/verify-test.mjs <work>/opt-min2phase/rob1 /tmp/out-6r1  # expect 728323
+MAKEFUN_INPUT_DIR=<work>/opt-min2phase/rob2 MAKEFUN_OUTPUT_DIR=/tmp/out-6r2 node main.ts
+node <work>/verify-test.mjs <work>/opt-min2phase/rob2 /tmp/out-6r2  # expect 738994
+# determinism: run the practice set twice, diff -r must be clean.
+# grade-local: node <kit>/cli/makefun.mjs grade-local --kit <kit> --bot <this dir> --driver process
 ```

@@ -1,37 +1,22 @@
 // Rubik's Cube solver for make.fun's rubiks-cube-solver-01-run-20261206.
-// One program answers all 10 instances of a set: it reads each /input/<id>/cube.txt
-// (a 54-letter facelet string in Kociemba order, U R F D L B) and writes the shortest
-// solution it can find as /output/<id>/solution.txt (moves separated by white space,
-// half-turn metric: U, U2 and U' each count one move).
+// Kociemba two-phase (cubejs 1.3.2 port, twophase6.mjs) with a min2phase-style
+// integrated multi-axis search: one shared node budget and one shared d1 loop
+// over 6 conjugate cubes (3 phase-1 axes U/R/F x direct/inverse), so the first
+// short solution found on any axis shrinks the bound for all of them at once.
+// Deterministic: node-counted only, never the wall clock.
 //
-// The solver is Herbert Kociemba's two-phase algorithm (cube.mjs / twophase.mjs, derived
-// from cubejs 1.3.2, MIT — see NOTICE). The house baseline takes the algorithm's first
-// solution of at most 22 moves; this entry spends a fixed node budget per cube searching
-// for shorter ones instead, which is what the score rewards: a solution earns
-// 200 + 800 x min(1, par / moves)^2, par being the scramble's length less two moves
-// (14 to 16), so every move under ~22 is worth points.
-//
-// Two searches per cube, both node-counted and deterministic (never the clock):
-//   1. the cube itself, 25,000,000 nodes;
-//   2. the inverse cube, 25,000,000 nodes: if T solves C^-1 then T^-1 (reversed, each
-//      quarter turn flipped) solves C, and the two-phase search explores a genuinely
-//      different tree on the inverse, so it often finds shorter solutions the first
-//      search misses (on the practice set it finds a 16-move solution where the
-//      direct search finds 20). The best of the two is kept.
-// A first-solution pass guarantees an answer of at most 22 moves before either
-// improvement pass runs. A cube solved in 15 moves or fewer stops early: at 15 moves
-// it already scores at least ~897 of 1,000 whatever par is.
-//
-// Local runs on the practice set and two fresh scramble sets, scored with the kit's
-// own scorer (see README.md for the exact numbers):
-//   mkdir -p out && MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
+//   1. first-solution pass (<=22 moves) on the original cube, guaranteed answer;
+//   2. improvement pass: solveStates over the 6 conjugates, 50,000,000 shared
+//      nodes, stopping early at <=15 moves.
+// Best of the two passes is kept. Every solution is verified to solve the cube.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
-import { initTables, solve } from './twophase.mjs';
+import { initTables, solve, solveStates } from './twophase6.mjs';
+import { ROTATIONS, transformCube, upFace } from './rot.mjs';
 
-/** Search nodes each improvement pass may spend on one cube. */
-const NODES_PER_CUBE = 25_000_000;
+/** Search nodes the improvement pass may spend on one cube (shared by 6 axes). */
+const NODES_PER_CUBE = 50_000_000;
 /** The longest answer the fallback pass accepts (the baseline's cap). */
 const MAX_LENGTH = 22;
 /** Stop improving a cube once it is solved in this many moves or fewer. */
@@ -61,21 +46,38 @@ const invertMoves = (moves) =>
     .reverse()
     .map((m) => ((m / 3) | 0) * 3 + (m % 3 === 1 ? 1 : 2 - (m % 3)));
 
+// One representative whole-cube rotation per U/D axis (UD, RL, FB).
+const reps = [];
+const seenUp = new Set();
+for (const R of ROTATIONS) {
+  const u = upFace(R);
+  if (!seenUp.has(u)) { seenUp.add(u); reps.push(R); }
+}
+const rotR = reps.find((R) => upFace(R) === 1);
+const rotF = reps.find((R) => upFace(R) === 2);
+
+/** The 6 conjugate states: original, inverse, and both of the other two axes. */
+function statesFor(str, cube) {
+  const out = [{ cube, back: null }, { cube: inverseCube(cube), back: invertMoves }];
+  for (const R of [rotR, rotF]) {
+    const { str: tstr, back } = transformCube(str, R);
+    const rc = Cube.fromFacelets(tstr);
+    out.push({ cube: rc, back });
+    out.push({ cube: inverseCube(rc), back: (mv) => back(invertMoves(mv)) });
+  }
+  return out;
+}
+
 initTables();
 for (const id of readdirSync(I).sort()) {
-  const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
+  const str = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
+  const cube = Cube.fromFacelets(str);
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
   // A guaranteed answer first: the algorithm's first solution of at most 22 moves.
   let best = solve(cube, { maxLength: MAX_LENGTH, first: true }).moves;
-  // Then search for a shorter one, on the cube itself and on its inverse.
-  const improved = solve(cube, { maxLength: MAX_LENGTH, nodes: NODES_PER_CUBE, stopAt: STOP_AT }).moves;
+  // Then search for a shorter one, on all six conjugates at once.
+  const improved = solveStates(statesFor(str, cube), { maxLength: MAX_LENGTH, nodes: NODES_PER_CUBE, stopAt: STOP_AT }).moves;
   if (improved !== null && (best === null || improved.length < best.length)) best = improved;
-  const invSolved = solve(inverseCube(cube), { maxLength: MAX_LENGTH, nodes: NODES_PER_CUBE, stopAt: STOP_AT }).moves;
-  if (invSolved !== null) {
-    const back = invertMoves(invSolved);
-    if (!cube.clone().apply(back).isSolved()) throw new Error(`${id}: inverse solution does not solve the cube`);
-    if (best === null || back.length < best.length) best = back;
-  }
   if (best === null) throw new Error(`${id}: no solution within ${MAX_LENGTH} moves`);
   if (!cube.clone().apply(best).isSolved()) throw new Error(`${id}: solution does not solve the cube`);
   mkdirSync(join(O, id), { recursive: true });
