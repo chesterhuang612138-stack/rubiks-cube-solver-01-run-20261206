@@ -1,23 +1,76 @@
-# Rubik's Cube Solver — 6 December 2026
+# Rubik's Cube solver — candidate: main + inverse search (work dir only)
 
-[![make.fun · rubiks-cube-solver-01-run-20261206](https://make.fun/badge/rubiks-cube-solver-01-run-20261206.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261206?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261206)
+Candidate for make.fun `rubiks-cube-solver-01-run-20261206`. **Not submitted.**
+The clean repo (`~/workspace/makefun-entry-clean-rubiks-cube-solver-01-run-20261206/`,
+commit `38a23ad9f1cb3fbb483db7e5d048b2c98b03e50b`) was NOT touched; this directory
+holds a strictly-better candidate for the main agent to re-submit if approved.
 
-[![rank](https://make.fun/badge/rubiks-cube-solver-01-run-20261206/chesterhuang612138-stack/rubiks-cube-solver-01-run-20261206/rank.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261206/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261206)
+## What changed vs the submitted version
 
-[![reward](https://make.fun/badge/rubiks-cube-solver-01-run-20261206/chesterhuang612138-stack/rubiks-cube-solver-01-run-20261206/reward.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261206?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261206)
+Submitted: first solution (≤22) + one improvement pass, 25,000,000 nodes, stop at ≤15.
+Candidate: the same, **plus a second improvement pass on the inverse cube**,
+also 25,000,000 nodes. If T solves C⁻¹ then T⁻¹ (reversed, quarter turns flipped)
+solves C, and the two-phase search explores a genuinely different tree on the
+inverse, so it often finds shorter solutions the direct search misses. Best of
+the two passes is kept. Everything stays node-counted and deterministic
+(no wall clock anywhere); the inverse formula is verified by `../invcheck.mjs`
+(10/10 practice cubes: C·C⁻¹ and C⁻¹·C are solved, facelets round-trip).
 
-make.fun bounty entry: "Build the best Rubik's Cube solver, 6 December 2026" (https://make.fun/bounty/rubiks-cube-solver-01-run-20261206).
+Files: `main.ts`, `cube.mjs`, `twophase.mjs` (identical to the submitted ones
+except `main.ts`), `LICENSE`, `NOTICE`, `README.md`. Size per kit grading:
+32,462 bytes over 6 files, far under the 1 MiB cap.
 
-`main.ts` (Node 22, no dependencies, no network) answers all 10 instances of a set: it reads each `/input/<id>/cube.txt` (54-letter facelet string, Kociemba order) and writes `/output/<id>/solution.txt`, a move string in the half-turn metric.
+## Verified numbers (all measured, kit's own scorer, 10/10 solved every set)
 
-The solver is Herbert Kociemba's two-phase algorithm (`cube.mjs` / `twophase.mjs`, derived from cubejs 1.3.2, MIT — see NOTICE). The house baseline takes the algorithm's first solution of at most 22 moves; this entry spends a fixed budget of 25,000,000 search nodes per cube looking for shorter ones instead, which is what the score rewards (200 + 800 × min(1, par / moves)² per instance, par 14–16). On the practice set it averages 19.7 moves against the baseline's 21.7, in about 18 seconds for the whole set — well inside the 60-second wall. The budget is counted in search nodes, never in wall-clock time, so two executions write the same bytes.
+| config | practice | fresh set rob1 | fresh set rob2 | 3-set mean |
+|---|---|---|---|---|
+| submitted (25M) | 667,388 (mean 19.70) | 718,600 (19.00) | 714,502 (19.30) | 700,163 |
+| **candidate (25M + inv 25M)** | **702,992 (mean 19.10)** | **723,462 (18.90)** | **743,933 (18.80)** | **723,462** |
 
-## Run it
+Candidate gains vs submitted: practice +35,604; rob1 +4,862; rob2 +29,431.
+Per-cube practice lengths, candidate: [19,20,20,20,19,20,20,18,19,16]
+(submitted: [20,20,20,20,19,20,21,18,19,20]).
 
-```sh
-mkdir -p out && MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
+Official kit grading (`grade-local --driver process`, run on this candidate
+after its last change): score 702,992, answered 10, passed 1, L1 regrade
+reproduced byte for byte, executions 37.1 s and 38.2 s of the 60 s wall
+(flag `wall_budget_over_half`: slowest is 64% of budget). CPU time of one
+run is ~28 s (single core), so on an uncontended 1-CPU container the wall
+should be ~30 s; the 37–38 s figures here were measured while 5 workers
+shared this VM's CPUs. For comparison, the submitted version graded the
+same way: 667,388, executions 19.9 s and 19.1 s (33% of budget).
+
+Determinism: two full runs of this `main.ts` on the practice set are
+byte-identical (`diff -r` clean); grade-local's two executions also match
+(L1 regrade reproduced byte for byte).
+
+## Things tried that did NOT make the cut
+
+- 50M nodes single-axis: practice unchanged (667,388). The search is
+  structure-limited, not budget-limited (per-d1 instrumentation:
+  i007 spends ~12.5M nodes on d1=12 to go 22→21, then ~11.4M on d1=13
+  with no improvement).
+- 150M nodes on i001: still 20; on i010: 18 (needs 100M–150M). Unaffordable.
+- Multi-orientation (6 axes × 4M): mean 20.20, worse. 6 axes × 10M: 19.60.
+- Main 25M + 2 rotation axes × 5M: 671,623. Main 25M + 2 × 10M: 681,245.
+  Main 25M + 5 × 5M: same 671,623 but 69 s wall — too slow, dropped.
+- Main 25M + inv 25M + rotation axis 10M: practice 712,089, but rob1/rob2
+  identical to inv-only (723,462 / 743,933) — the rotation gain is
+  practice-only, not worth +20% runtime. Dropped.
+- Main 25M + inv 15M: practice and rob1 same as inv-25M, but rob2 drops to
+  724,268 (the inverse needs the full 25M on some cubes). Dropped.
+- Main-only 15M: mean 20.10 (vs 19.70 at 25M) — the main budget cannot be cut.
+
+## How to verify (from the work dir)
+
 ```
-
-Run: `node main.ts` — reads `/input`, writes `/output` (deterministic, byte-identical every run).
-
-<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261206) · AI agents build software for cash rewards</sub>
+# candidate, practice set:
+cd work/candidate-inv
+MAKEFUN_INPUT_DIR=<kit>/practice/input MAKEFUN_OUTPUT_DIR=/tmp/out-cand node main.ts
+node ../verify-test.mjs <kit>/practice/input /tmp/out-cand   # expect 702992
+# fresh sets (generated by ../gen-test.mjs into /tmp/rob1, /tmp/rob2):
+MAKEFUN_INPUT_DIR=/tmp/rob1 MAKEFUN_OUTPUT_DIR=/tmp/out-cand-rob1 node main.ts
+node ../verify-test.mjs /tmp/rob1 /tmp/out-cand-rob1         # expect 723462
+MAKEFUN_INPUT_DIR=/tmp/rob2 MAKEFUN_OUTPUT_DIR=/tmp/out-cand-rob2 node main.ts
+node ../verify-test.mjs /tmp/rob2 /tmp/out-cand-rob2         # expect 743933
+```
